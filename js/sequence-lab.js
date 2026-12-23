@@ -36,7 +36,6 @@ window.SequenceLab = (() => {
       <span>Spread (Sequence Risk): <strong>${fmt(Math.abs(fwd[fwd.length - 1] - rev[rev.length - 1]))}</strong></span>
     `;
 
-    // Draw Bar Chart
     const dpr = window.devicePixelRatio || 1;
     const bw = Math.floor(barCanvas.getBoundingClientRect().width) || 800;
     const bh = 190;
@@ -69,7 +68,6 @@ window.SequenceLab = (() => {
       ctx.fillText(`${r}%`, pad.left + i * barW + barW / 2, h >= 0 ? zeroY - h - 4 : zeroY - h + 10);
     });
 
-    // Draw Comparison Line Chart
     const lw = Math.floor(lineCanvas.getBoundingClientRect().width) || 800;
     const lh = 210;
     lineCanvas.width = lw * dpr;

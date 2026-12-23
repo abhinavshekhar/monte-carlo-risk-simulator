@@ -164,9 +164,17 @@ body {
 
 .workspace {
   display: grid;
-  grid-template-columns: 320px 1fr;
+  grid-template-columns: 320px minmax(0, 1fr);
   gap: 20px;
   align-items: start;
+}
+
+.workspace,
+.sidebar,
+.stage,
+.field-grid,
+.field {
+  min-width: 0;
 }
 
 @media (max-width: 1060px) {
@@ -180,6 +188,7 @@ body {
   box-shadow: var(--shadow);
   padding: 16px;
   margin-bottom: 18px;
+  min-width: 0;
 }
 
 .panel-head {
@@ -208,7 +217,7 @@ body {
 
 .field-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
   margin-bottom: 14px;
 }
@@ -222,6 +231,8 @@ body {
 }
 
 .field input, select {
+  width: 100%;
+  min-width: 0;
   font-family: var(--font-mono);
   font-size: 12px;
   padding: 6px 8px;
@@ -274,7 +285,7 @@ input[type="range"] {
 
 .kpi-strip {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 18px;
 }
@@ -288,6 +299,7 @@ input[type="range"] {
   border: 1px solid var(--border);
   box-shadow: var(--shadow);
   padding: 12px;
+  min-width: 0;
 }
 
 .kpi-label {
@@ -299,7 +311,7 @@ input[type="range"] {
 
 .kpi-val {
   font-family: var(--font-mono);
-  font-size: 1.35rem;
+  font-size: 1.3rem;
   font-weight: 700;
   margin: 4px 0;
 }
@@ -359,7 +371,7 @@ canvas {
 
 .two-col {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 18px;
 }
 

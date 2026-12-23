@@ -73,7 +73,6 @@ window.MCEngine = (() => {
           continue;
         }
 
-        // Phase cash flow
         if (y <= accumYears) {
           balance += annualContrib;
         } else {
@@ -89,16 +88,13 @@ window.MCEngine = (() => {
           continue;
         }
 
-        // Stochastic return step
         const z = fatTail ? randStudentT(5) * Math.sqrt(3 / 5) : randNormal();
         let ret = Math.exp(muLog + volatility * z) - 1;
 
-        // Fat-tail rare crash shock
         if (fatTail && Math.random() < 0.035) {
           ret -= (0.15 + Math.random() * 0.2);
         }
 
-        // Interactive Black Swan Shock Pin
         if (shockEnabled && y === shockYear) {
           ret += shockMagnitude;
         }
@@ -122,7 +118,6 @@ window.MCEngine = (() => {
       if (p < sampleCount) samplePaths.push(Array.from(series));
     }
 
-    // Cross-sectional percentiles per year
     const p10 = [], p25 = [], p50 = [], p75 = [], p90 = [], depletionCurve = [];
     const col = new Float64Array(numPaths);
 
@@ -142,7 +137,6 @@ window.MCEngine = (() => {
       depletionCurve.push((zeroCount / numPaths) * 100);
     }
 
-    // Terminal stats & 5% CVaR
     const terminal = new Float64Array(numPaths);
     for (let p = 0; p < numPaths; p++) terminal[p] = paths[p][totalYears];
     terminal.sort();
@@ -165,6 +159,7 @@ window.MCEngine = (() => {
       goalProbability: (goalMetCount / numPaths) * 100,
       medianWealth: p50[totalYears],
       p10Terminal: p10[totalYears],
+      p90Terminal: p90[totalYears],
       cvar5,
       medianDrawdown,
       volDrag

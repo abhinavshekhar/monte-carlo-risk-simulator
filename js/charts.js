@@ -1,5 +1,7 @@
 // High-DPI Interactive Canvas Charts
 window.MCCharts = (() => {
+  const CURRENCY_SYMBOLS = { USD: '$', INR: '₹', EUR: '€', GBP: '£' };
+
   function setupCanvas(canvas) {
     const dpr = window.devicePixelRatio || 1;
     const rect = canvas.getBoundingClientRect();
@@ -29,7 +31,7 @@ window.MCCharts = (() => {
   }
 
   function formatMoney(v, currency) {
-    const sym = { USD: '$', INR: '₹', EUR: '€', GBP: '£' }[currency] || '$';
+    const sym = CURRENCY_SYMBOLS[currency] || '$';
     const abs = Math.abs(v);
     if (currency === 'INR') {
       if (abs >= 1e7) return `${sym}${(v / 1e7).toFixed(2)}Cr`;
@@ -58,12 +60,12 @@ window.MCCharts = (() => {
         path.forEach(val => { if (val > maxVal) maxVal = val; });
       });
     }
-    maxVal = Math.max(1000, maxVal * 1.05);
+    maxVal = Math.max(10000, maxVal * 1.05);
 
     const xOf = y => pad.left + (y / maxYear) * plotW;
     const yOf = val => {
       if (state.logScale) {
-        const minL = Math.log10(Math.max(1, 1000));
+        const minL = Math.log10(1000);
         const maxL = Math.log10(Math.max(10000, maxVal));
         const lv = Math.log10(Math.max(1000, val));
         return pad.top + plotH - ((lv - minL) / (maxL - minL)) * plotH;
@@ -71,7 +73,6 @@ window.MCCharts = (() => {
       return pad.top + plotH - (Math.max(0, val) / maxVal) * plotH;
     };
 
-    // Gridlines
     ctx.strokeStyle = c.grid;
     ctx.lineWidth = 1;
     ctx.font = '10px "JetBrains Mono", monospace';
@@ -89,7 +90,6 @@ window.MCCharts = (() => {
       ctx.fillText(formatMoney(val, state.currency), pad.left - 8, py + 3);
     }
 
-    // X-axis labels
     const step = Math.max(1, Math.round(maxYear / 6));
     ctx.textAlign = 'center';
     for (let y = 0; y <= maxYear; y += step) {
@@ -101,7 +101,6 @@ window.MCCharts = (() => {
       ctx.fillText(`Y${y}`, px, h - pad.bottom + 16);
     }
 
-    // Fan bands
     function fillBand(upper, lower, fillStyle) {
       ctx.beginPath();
       for (let y = 0; y <= visibleYear; y++) {
@@ -119,7 +118,6 @@ window.MCCharts = (() => {
     fillBand(sim.p90, sim.p10, 'rgba(29, 78, 216, 0.12)');
     fillBand(sim.p75, sim.p25, 'rgba(29, 78, 216, 0.20)');
 
-    // Sample paths
     if (state.showSamplePaths) {
       sim.samplePaths.forEach((path, idx) => {
         const isSelected = state.selectedPathIdx === idx;
@@ -134,7 +132,6 @@ window.MCCharts = (() => {
       });
     }
 
-    // Median line
     ctx.beginPath();
     for (let y = 0; y <= visibleYear; y++) {
       if (y === 0) ctx.moveTo(xOf(y), yOf(sim.p50[y]));
@@ -144,8 +141,7 @@ window.MCCharts = (() => {
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
-    // Target Goal Line (draggable handle)
-    const gy = yOf(state.targetGoal);
+    const gy = Math.max(pad.top, Math.min(h - pad.bottom, yOf(state.targetGoal)));
     ctx.save();
     ctx.setLineDash([5, 4]);
     ctx.strokeStyle = c.blue;
@@ -162,9 +158,9 @@ window.MCCharts = (() => {
     ctx.textAlign = 'center';
     ctx.fillText('GOAL ↕', w - pad.right + 30, gy + 3);
 
-    // Black Swan Shock Pin (draggable)
     if (state.shockEnabled) {
-      const sx = xOf(state.shockYear);
+      const clampedShockYear = Math.max(0, Math.min(maxYear, state.shockYear));
+      const sx = xOf(clampedShockYear);
       ctx.save();
       ctx.setLineDash([3, 3]);
       ctx.strokeStyle = c.accent;
@@ -175,19 +171,20 @@ window.MCCharts = (() => {
       ctx.stroke();
       ctx.restore();
 
+      const badgeW = 68;
+      const badgeX = Math.max(pad.left, Math.min(w - pad.right - badgeW, sx - badgeW / 2));
       ctx.fillStyle = c.accent;
-      ctx.fillRect(sx - 34, 4, 68, 19);
+      ctx.fillRect(badgeX, 4, badgeW, 19);
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(`⚡ Y${state.shockYear} ⇄`, sx, 17);
+      ctx.textAlign = 'center';
+      ctx.fillText(`⚡ Y${clampedShockYear} ⇄`, badgeX + badgeW / 2, 17);
     }
 
-    // Axes border
     ctx.strokeStyle = c.ink;
     ctx.lineWidth = 1;
     ctx.strokeRect(pad.left, pad.top, plotW, plotH);
 
-    // Hover crosshair
-    if (state.hoverYear !== null && state.hoverYear <= maxYear) {
+    if (state.hoverYear !== null && state.hoverYear <= visibleYear) {
       const hx = xOf(state.hoverYear);
       ctx.strokeStyle = c.muted;
       ctx.lineWidth = 1;
@@ -209,7 +206,7 @@ window.MCCharts = (() => {
     ctx.clearRect(0, 0, w, h);
 
     const data = sim.terminal;
-    const maxV = Math.max(sim.p90Terminal || sim.p90[sim.totalYears], 1000) * 1.25;
+    const maxV = Math.max(sim.p90[sim.totalYears], 1000) * 1.25;
     const bins = 28;
     const counts = new Array(bins).fill(0);
     let depleted = 0;
@@ -235,7 +232,6 @@ window.MCCharts = (() => {
       ctx.fillRect(pad.left, pad.top + plotH - bh, Math.max(6, barW - 2), bh);
     }
 
-    // Median marker
     const mx = pad.left + Math.min(1, sim.medianWealth / maxV) * plotW;
     ctx.strokeStyle = c.ink;
     ctx.lineWidth = 2;
@@ -248,10 +244,11 @@ window.MCCharts = (() => {
     ctx.lineWidth = 1;
     ctx.strokeRect(pad.left, pad.top, plotW, plotH);
 
+    const sym = CURRENCY_SYMBOLS[currency] || '$';
     ctx.font = '10px "JetBrains Mono", monospace';
     ctx.fillStyle = c.muted;
     ctx.textAlign = 'center';
-    ctx.fillText('$0', pad.left, h - 12);
+    ctx.fillText(`${sym}0`, pad.left, h - 12);
     ctx.fillText(formatMoney(maxV * 0.5, currency), pad.left + plotW * 0.5, h - 12);
     ctx.fillText(formatMoney(maxV, currency), pad.left + plotW, h - 12);
     ctx.textAlign = 'right';
@@ -268,7 +265,7 @@ window.MCCharts = (() => {
 
     const curve = sim.depletionCurve;
     const maxY = Math.max(10, ...curve) * 1.15;
-    const xOf = i => pad.left + (i / (curve.length - 1)) * plotW;
+    const xOf = i => pad.left + (i / Math.max(1, curve.length - 1)) * plotW;
     const yOf = v => pad.top + plotH - (v / maxY) * plotH;
 
     ctx.beginPath();
