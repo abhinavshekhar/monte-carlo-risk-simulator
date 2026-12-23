@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="paper" data-font="editorial">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Monte Carlo Risk Simulator — Quantitative Drafting Broadsheet</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Syne:wght@600;700;800&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="broadsheet">
+    <!-- HEADER -->
+    <header class="masthead">
+      <div class="brand-block">
+        <div class="eyebrow">VOL. IV · STOCHASTIC LAB · DRAFTING SHEET NO. 01</div>
+        <h1 class="title">Monte Carlo Risk Simulator</h1>
+        <p class="subtitle">Editorial quantitative workbench for investment volatility, sequence-of-returns risk, and interactive path manipulation.</p>
+      </div>
+      <div class="masthead-controls">
+        <div class="control-pill-group">
+          <span class="pill-label">FONT</span>
+          <button class="pill-btn active" data-font-btn="editorial">Editorial Ink</button>
+          <button class="pill-btn" data-font-btn="swiss">Kinetic Swiss</button>
+          <button class="pill-btn" data-font-btn="broadsheet">Broadsheet</button>
+        </div>
+        <div class="control-pill-group">
+          <button class="pill-btn" id="themeToggle">◐ Paper / Terminal</button>
+          <button class="pill-btn accent-btn" id="snapshotBtn">⊕ Pin Baseline (A)</button>
+          <button class="pill-btn" id="exportCsvBtn">↓ Export CSV</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- MAIN GRID -->
+    <div class="workspace">
+      <!-- SIDEBAR CONTROLS -->
+      <aside class="sidebar">
+        <section class="panel">
+          <div class="panel-head">
+            <h2>01. PARAMETERS</h2>
+            <select id="currencySelect" aria-label="Currency">
+              <option value="USD">USD ($)</option>
+              <option value="INR">INR (₹)</option>
+              <option value="EUR">EUR (€)</option>
+              <option value="GBP">GBP (£)</option>
+            </select>
+          </div>
+
+          <div class="field-grid">
+            <label class="field">
+              <span>Initial Capital</span>
+              <input type="number" id="initialCapital" value="100000" step="5000" min="0" />
+            </label>
+            <label class="field">
+              <span>Target Goal</span>
+              <input type="number" id="targetGoal" value="750000" step="25000" min="0" />
+            </label>
+            <label class="field">
+              <span>Monthly Contribution</span>
+              <input type="number" id="monthlyContrib" value="1200" step="100" min="0" />
+            </label>
+            <label class="field">
+              <span>Annual Withdrawal (Phase 2)</span>
+              <input type="number" id="annualWithdrawal" value="40000" step="2000" min="0" />
+            </label>
+            <label class="field">
+              <span>Accumulation Years</span>
+              <input type="number" id="accumYears" value="15" min="1" max="50" />
+            </label>
+            <label class="field">
+              <span>Withdrawal Years</span>
+              <input type="number" id="withdrawYears" value="15" min="0" max="50" />
+            </label>
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label"><span>Expected Return (Annual)</span><strong id="expReturnVal">8.5%</strong></div>
+            <input type="range" id="expReturn" min="0" max="18" step="0.1" value="8.5" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>Volatility (Std Dev)</span><strong id="volatilityVal">16.0%</strong></div>
+            <input type="range" id="volatility" min="1" max="45" step="0.5" value="16.0" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>Inflation Rate</span><strong id="inflationVal">3.0%</strong></div>
+            <input type="range" id="inflation" min="0" max="12" step="0.1" value="3.0" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>Simulation Paths</span><strong id="numPathsVal">2,500</strong></div>
+            <input type="range" id="numPaths" min="500" max="10000" step="500" value="2500" />
+          </div>
+
+          <div class="toggle-row">
+            <label class="check"><input type="checkbox" id="fatTailToggle" /> Fat-Tailed (Student-t + Shocks)</label>
+            <label class="check"><input type="checkbox" id="realTermsToggle" checked /> Inflation-Adjusted (Real)</label>
+            <label class="check"><input type="checkbox" id="logScaleToggle" /> Log Scale</label>
+            <label class="check"><input type="checkbox" id="showSamplePaths" checked /> Show 40 Sample Paths</label>
+          </div>
+
+          <div class="action-row">
+            <button class="btn-primary" id="runSimBtn">↻ Resample Universe</button>
+          </div>
+        </section>
+
+        <!-- ASSET MIX BUILDER -->
+        <section class="panel">
+          <div class="panel-head">
+            <h2>02. ASSET MIX BUILDER</h2>
+          </div>
+          <div class="preset-btns">
+            <button class="mini-btn" data-preset="aggressive">Aggressive (85/15)</button>
+            <button class="mini-btn" data-preset="balanced">Balanced (60/30/10)</button>
+            <button class="mini-btn" data-preset="conservative">Conservative (30/55/15)</button>
+            <button class="mini-btn" data-preset="crisis">2008 Crisis Regime</button>
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>Equities</span><strong id="eqWeightVal">70%</strong></div>
+            <input type="range" id="eqWeight" min="0" max="100" step="5" value="70" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>Bonds</span><strong id="bdWeightVal">20%</strong></div>
+            <input type="range" id="bdWeight" min="0" max="100" step="5" value="20" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>Cash / T-Bills</span><strong id="csWeightVal">10%</strong></div>
+            <input type="range" id="csWeight" min="0" max="100" step="5" value="10" />
+          </div>
+        </section>
+      </aside>
+
+      <!-- MAIN VISUALIZATION STAGE -->
+      <main class="stage">
+        <!-- KPI STRIP -->
+        <section class="kpi-strip">
+          <div class="kpi-card">
+            <span class="kpi-label">SURVIVAL RATE</span>
+            <div class="kpi-val" id="kpiSurvival">--</div>
+            <div class="kpi-delta" id="deltaSurvival"></div>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">GOAL PROBABILITY</span>
+            <div class="kpi-val" id="kpiGoal">--</div>
+            <div class="kpi-delta" id="deltaGoal"></div>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">MEDIAN WEALTH (P50)</span>
+            <div class="kpi-val" id="kpiMedian">--</div>
+            <div class="kpi-delta" id="deltaMedian"></div>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">10TH PCT / 5% CVaR</span>
+            <div class="kpi-val" id="kpiTail">--</div>
+            <div class="kpi-delta" id="deltaTail"></div>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">MAX MEDIAN DRAWDOWN</span>
+            <div class="kpi-val" id="kpiDrawdown">--</div>
+            <div class="kpi-delta" id="kpiVolDrag">Vol Drag: --</div>
+          </div>
+        </section>
+
+        <!-- FAN CHART -->
+        <section class="panel chart-panel">
+          <div class="panel-head">
+            <div>
+              <h2>PORTFOLIO TRAJECTORY FAN CHART</h2>
+              <p class="hint">Drag the <strong>Red Black Swan Pin</strong> left/right to move a -30% shock. Drag the <strong>Blue Goal Handle</strong> up/down. Click any sample path to spotlight.</p>
+            </div>
+            <div class="playback-bar">
+              <button class="mini-btn" id="playBtn">▶ Race</button>
+              <button class="mini-btn" id="stepBtn">+1 Yr</button>
+              <button class="mini-btn" id="resetPlayBtn">Full</button>
+              <button class="mini-btn" id="toggleShockBtn">Shock: ON</button>
+            </div>
+          </div>
+          <div class="canvas-wrap">
+            <canvas id="fanCanvas" width="900" height="400"></canvas>
+            <div id="fanTooltip" class="tooltip hidden"></div>
+          </div>
+          <div class="spotlight-bar" id="spotlightBar">
+            Click a sample path to inspect its year-by-year trajectory, or hover anywhere on the chart for percentile quantiles.
+          </div>
+        </section>
+
+        <!-- SECOND ROW: HISTOGRAM & DEPLETION -->
+        <div class="two-col">
+          <section class="panel chart-panel">
+            <div class="panel-head">
+              <h2>TERMINAL WEALTH DISTRIBUTION</h2>
+              <span class="hint">Includes depletion bar & P10 / P50 / P90 markers</span>
+            </div>
+            <div class="canvas-wrap">
+              <canvas id="histCanvas" width="460" height="240"></canvas>
+            </div>
+          </section>
+
+          <section class="panel chart-panel">
+            <div class="panel-head">
+              <h2>DEPLETION RISK OVER TIME</h2>
+              <span class="hint">Cumulative probability of portfolio hitting zero</span>
+            </div>
+            <div class="canvas-wrap">
+              <canvas id="depletionCanvas" width="460" height="240"></canvas>
+            </div>
+          </section>
+        </div>
+
+        <!-- SEQUENCE OF RETURNS LAB -->
+        <section class="panel chart-panel">
+          <div class="panel-head">
+            <div>
+              <h2>SEQUENCE-OF-RETURNS RISK LAB</h2>
+              <p class="hint">Drag any annual return bar up/down to sculpt your own market sequence. Compare <strong>Forward</strong> vs. <strong>Reversed</strong> order under withdrawals.</p>
+            </div>
+            <div class="playback-bar">
+              <button class="mini-btn" id="seqShuffleBtn">↻ Randomize</button>
+              <button class="mini-btn" id="seqCrashEarlyBtn">Crash Early</button>
+              <button class="mini-btn" id="seqCrashLateBtn">Crash Late</button>
+            </div>
+          </div>
+          <div class="seq-metrics" id="seqMetrics"></div>
+          <div class="canvas-wrap">
+            <canvas id="seqBarCanvas" width="900" height="190"></canvas>
+          </div>
+          <div class="canvas-wrap" style="margin-top: 12px;">
+            <canvas id="seqLineCanvas" width="900" height="210"></canvas>
+          </div>
+        </section>
+
+        <!-- PERCENTILE MILESTONE TABLE -->
+        <section class="panel">
+          <div class="panel-head">
+            <h2>PERCENTILE MILESTONE TABLE</h2>
+            <span class="hint">Cross-sectional wealth snapshots across key horizon years</span>
+          </div>
+          <div class="table-wrap">
+            <table id="milestoneTable">
+              <thead>
+                <tr>
+                  <th>Year</th>
+                  <th>P10 (Adverse)</th>
+                  <th>P25</th>
+                  <th>P50 (Median)</th>
+                  <th>P75</th>
+                  <th>P90 (Favorable)</th>
+                  <th>Depleted %</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <footer class="footer">
+      <span>Monte Carlo Risk Simulator · Modular Architecture (index.html / css/styles.css / js/*.js)</span>
+      <span>Client-side statistical simulation only — not financial advice.</span>
+    </footer>
+  </div>
+
+  <script src="js/engine.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/sequence-lab.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
