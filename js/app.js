@@ -10,8 +10,8 @@
     annualWithdrawal: 40000,
     accumYears: 15,
     withdrawYears: 15,
-    expReturn: 0.085,
-    volatility: 0.16,
+    expReturn: 0.083,
+    volatility: 0.146,
     inflation: 0.03,
     numPaths: 2500,
     fatTail: false,
@@ -23,23 +23,48 @@
     shockMagnitude: -0.30,
     playYear: 30,
     selectedPathIdx: null,
-    hoverYear: null
+    selectedYear: null,
+    hoverYear: null,
+    lockedMaxVal: null,
+    seed: window.MCEngine.randomSeed()
   };
+
+  const MONEY_FIELDS = ['initialCapital', 'targetGoal', 'monthlyContrib', 'annualWithdrawal'];
+  const YEAR_FIELDS = ['accumYears', 'withdrawYears'];
+
+  // Each amount as last entered, with the currency it was entered in. Conversions always start
+  // from here, so switching back and forth never accumulates rounding errors.
+  const entries = {};
+  const baseSteps = {};
 
   let currentSim = null;
   let baseline = null;
   let chartMeta = null;
   let dragMode = null;
   let playTimer = null;
+  let ratesLoading = true;
+  let fatTailBeforeCrisis = null; // set while the crisis preset is active
+
+  const fmt = v => window.MCCharts.formatMoney(v, state.currency);
+
+  function redrawFan() {
+    chartMeta = window.MCCharts.drawFanChart(el('fanCanvas'), currentSim, state);
+  }
+
+  function updateSliderLabels() {
+    ['expReturn', 'volatility', 'inflation'].forEach(id => {
+      el(`${id}Val`).textContent = `${Number(el(id).value).toFixed(1)}%`;
+    });
+    el('numPathsVal').textContent = Number(el('numPaths').value).toLocaleString();
+  }
 
   function readInputs() {
     state.currency = el('currencySelect').value;
-    state.initialCapital = Number(el('initialCapital').value) || 0;
-    state.targetGoal = Number(el('targetGoal').value) || 0;
-    state.monthlyContrib = Number(el('monthlyContrib').value) || 0;
-    state.annualWithdrawal = Number(el('annualWithdrawal').value) || 0;
-    state.accumYears = Math.max(1, Number(el('accumYears').value) || 1);
-    state.withdrawYears = Math.max(0, Number(el('withdrawYears').value) || 0);
+    const raw = {};
+    [...MONEY_FIELDS, ...YEAR_FIELDS].forEach(id => { raw[id] = el(id).value; });
+    Object.assign(state, window.MCEngine.sanitizeInputs(raw));
+    // Show the corrected value if the typed one was out of range.
+    Object.keys(raw).forEach(id => { if (raw[id] !== String(state[id])) el(id).value = state[id]; });
     state.expReturn = Number(el('expReturn').value) / 100;
     state.volatility = Number(el('volatility').value) / 100;
     state.inflation = Number(el('inflation').value) / 100;
@@ -49,15 +74,48 @@
     state.logScale = el('logScaleToggle').checked;
     state.showSamplePaths = el('showSamplePaths').checked;
 
-    el('expReturnVal').textContent = `${(state.expReturn * 100).toFixed(1)}%`;
-    el('volatilityVal').textContent = `${(state.volatility * 100).toFixed(1)}%`;
-    el('inflationVal').textContent = `${(state.inflation * 100).toFixed(1)}%`;
-    el('numPathsVal').textContent = state.numPaths.toLocaleString();
+    updateSliderLabels();
+  }
+
+  function recordEntry(id) {
+    entries[id] = { amount: state[id], currency: state.currency };
+  }
+
+  function convertFields() {
+    const to = el('currencySelect').value;
+    MONEY_FIELDS.forEach(id => {
+      const { amount, currency } = entries[id];
+      const converted = window.MCCurrency.convert(amount, currency, to);
+      el(id).value = currency === to ? amount : Math.round(converted);
+      el(id).step = baseSteps[id] * (to === 'INR' ? 100 : 1);
+    });
+  }
+
+  function updateFxNote() {
+    const { date, source } = window.MCCurrency.info();
+    const cur = state.currency;
+    const rate = window.MCCurrency.convert(1, 'USD', cur).toFixed(cur === 'INR' ? 2 : 4);
+    const origin = {
+      live: `Frankfurter rates, ${date}`,
+      saved: `offline, using saved rates from ${date}`,
+      'built-in': `${ratesLoading ? 'loading live rates' : 'live rates unavailable'}, using built-in rates from ${date}`
+    }[source];
+    el('fxNote').textContent = cur === 'USD'
+      ? `Changing currency converts all amounts (${origin}).`
+      : `1 USD = ${rate} ${cur} (${origin}).`;
+  }
+
+  function updateSpotlight() {
+    const idx = state.selectedPathIdx;
+    if (idx === null || !currentSim) return;
+    const path = currentSim.samplePaths[idx];
+    const year = Math.min(state.selectedYear, currentSim.totalYears);
+    el('spotlightBar').textContent =
+      `Spotlight Path #${idx + 1} · Start: ${fmt(path[0])} → Year ${year}: ${fmt(path[year])} → Terminal: ${fmt(path[path.length - 1])}`;
   }
 
   function updateKPIs() {
     if (!currentSim) return;
-    const fmt = v => window.MCCharts.formatMoney(v, state.currency);
     el('kpiSurvival').textContent = `${currentSim.survivalRate.toFixed(1)}%`;
     el('kpiGoal').textContent = `${currentSim.goalProbability.toFixed(1)}%`;
     el('kpiMedian').textContent = fmt(currentSim.medianWealth);
@@ -68,8 +126,9 @@
     if (baseline) {
       const ds = currentSim.survivalRate - baseline.survivalRate;
       const dg = currentSim.goalProbability - baseline.goalProbability;
-      const dm = currentSim.medianWealth - baseline.medianWealth;
-      const dc = currentSim.cvar5 - baseline.cvar5;
+      const inCurrent = v => window.MCCurrency.convert(v, baseline.currency, state.currency);
+      const dm = currentSim.medianWealth - inCurrent(baseline.medianWealth);
+      const dc = currentSim.cvar5 - inCurrent(baseline.cvar5);
       el('deltaSurvival').innerHTML = `<span class="${ds >= 0 ? 'delta-pos' : 'delta-neg'}">${ds >= 0 ? '+' : ''}${ds.toFixed(1)}% vs A</span>`;
       el('deltaGoal').innerHTML = `<span class="${dg >= 0 ? 'delta-pos' : 'delta-neg'}">${dg >= 0 ? '+' : ''}${dg.toFixed(1)}% vs A</span>`;
       el('deltaMedian').innerHTML = `<span class="${dm >= 0 ? 'delta-pos' : 'delta-neg'}">${dm >= 0 ? '+' : ''}${fmt(dm)} vs A</span>`;
@@ -79,12 +138,9 @@
 
   function updateTable() {
     if (!currentSim) return;
-    const fmt = v => window.MCCharts.formatMoney(v, state.currency);
     const tbody = el('milestoneTable').querySelector('tbody');
     tbody.innerHTML = '';
-    const maxY = currentSim.totalYears;
-    const step = Math.max(1, Math.floor(maxY / 6));
-    for (let y = 0; y <= maxY; y += step) {
+    for (const y of window.MCEngine.milestoneYears(currentSim.totalYears)) {
       const tr = document.createElement('tr');
       tr.innerHTML = `
         <td>Year ${y}</td>
@@ -99,19 +155,24 @@
     }
   }
 
+  function renderSequenceLab() {
+    if (!currentSim) return;
+    // In nominal mode the simulator inflates withdrawals, so start from the first retirement year's amount.
+    const inflated = state.realTerms ? 1 : Math.pow(1 + state.inflation, state.accumYears);
+    window.SequenceLab.render(el('seqBarCanvas'), el('seqLineCanvas'), el('seqMetrics'), {
+      startCapital: currentSim.p50[state.accumYears],
+      startLabel: `median at year ${state.accumYears}`,
+      annualWithdrawal: state.annualWithdrawal * inflated,
+      currency: state.currency
+    });
+  }
+
   function renderAllCharts() {
     if (!currentSim) return;
-    chartMeta = window.MCCharts.drawFanChart(el('fanCanvas'), currentSim, state);
+    redrawFan();
     window.MCCharts.drawHistogram(el('histCanvas'), currentSim, state.currency);
     window.MCCharts.drawDepletion(el('depletionCanvas'), currentSim);
-    window.SequenceLab.render(
-      el('seqBarCanvas'),
-      el('seqLineCanvas'),
-      el('seqMetrics'),
-      state.initialCapital,
-      state.annualWithdrawal,
-      state.currency
-    );
+    renderSequenceLab();
   }
 
   function runAndRender(resetPlay = true) {
@@ -125,6 +186,7 @@
     currentSim = window.MCEngine.runSimulation(state);
     updateKPIs();
     updateTable();
+    updateSpotlight();
     renderAllCharts();
   }
 
@@ -146,6 +208,7 @@
   el('snapshotBtn').addEventListener('click', () => {
     if (!currentSim) return;
     baseline = {
+      currency: state.currency,
       survivalRate: currentSim.survivalRate,
       goalProbability: currentSim.goalProbability,
       medianWealth: currentSim.medianWealth,
@@ -164,7 +227,7 @@
     const blob = new Blob([csv], { type: 'text/csv' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'monte_carlo_simulation.csv';
+    a.download = `monte_carlo_simulation_${state.currency}.csv`;
     a.click();
   });
 
@@ -181,20 +244,20 @@
         playTimer = null;
         el('playBtn').textContent = '▶ Race';
       }
-      chartMeta = window.MCCharts.drawFanChart(el('fanCanvas'), currentSim, state);
+      redrawFan();
     }, 110);
   });
 
   el('stepBtn').addEventListener('click', () => {
     if (!currentSim) return;
     state.playYear = Math.min(currentSim.totalYears, state.playYear + 1);
-    chartMeta = window.MCCharts.drawFanChart(el('fanCanvas'), currentSim, state);
+    redrawFan();
   });
 
   el('resetPlayBtn').addEventListener('click', () => {
     if (!currentSim) return;
     state.playYear = currentSim.totalYears;
-    chartMeta = window.MCCharts.drawFanChart(el('fanCanvas'), currentSim, state);
+    redrawFan();
   });
 
   el('toggleShockBtn').addEventListener('click', () => {
@@ -203,7 +266,14 @@
     runAndRender(false);
   });
 
-  function applyMix() {
+  function leaveCrisis() {
+    if (fatTailBeforeCrisis === null) return;
+    el('fatTailToggle').checked = fatTailBeforeCrisis;
+    fatTailBeforeCrisis = null;
+  }
+
+  // Sets the return and volatility sliders from the asset weights.
+  function syncMix() {
     const eq = Number(el('eqWeight').value);
     const bd = Number(el('bdWeight').value);
     const cs = Number(el('csWeight').value);
@@ -215,6 +285,11 @@
     const v = (eq * 19 + bd * 6 + cs * 1) / sum;
     el('expReturn').value = r.toFixed(1);
     el('volatility').value = v.toFixed(1);
+  }
+
+  function applyMix() {
+    leaveCrisis();
+    syncMix();
     runAndRender(false);
   }
   ['eqWeight', 'bdWeight', 'csWeight'].forEach(id => el(id).addEventListener('input', applyMix));
@@ -225,7 +300,13 @@
       if (p === 'aggressive') { el('eqWeight').value = 85; el('bdWeight').value = 15; el('csWeight').value = 0; applyMix(); }
       if (p === 'balanced') { el('eqWeight').value = 60; el('bdWeight').value = 30; el('csWeight').value = 10; applyMix(); }
       if (p === 'conservative') { el('eqWeight').value = 30; el('bdWeight').value = 55; el('csWeight').value = 15; applyMix(); }
-      if (p === 'crisis') { el('expReturn').value = 4.2; el('volatility').value = 28.0; el('fatTailToggle').checked = true; runAndRender(false); }
+      if (p === 'crisis') {
+        if (fatTailBeforeCrisis === null) fatTailBeforeCrisis = el('fatTailToggle').checked;
+        el('expReturn').value = 4.2;
+        el('volatility').value = 28.0;
+        el('fatTailToggle').checked = true;
+        runAndRender(false);
+      }
     });
   });
 
@@ -233,71 +314,81 @@
 
   function yToValue(y, meta) {
     const t = Math.max(0, Math.min(1, (meta.pad.top + meta.plotH - y) / meta.plotH));
-    if (state.logScale) {
-      const minL = Math.log10(1000);
-      const maxL = Math.log10(Math.max(10000, meta.maxVal));
-      return Math.pow(10, minL + t * (maxL - minL));
-    }
+    if (state.logScale) return meta.minVal * Math.pow(meta.maxVal / meta.minVal, t);
     return t * meta.maxVal;
   }
 
-  fanCanvas.addEventListener('mousedown', e => {
-    if (!chartMeta || !currentSim) return;
-    e.preventDefault();
+  function pointerPos(e) {
     const rect = fanCanvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top, width: rect.width };
+  }
 
-    if (state.shockEnabled && y >= 2 && y <= 28 && Math.abs(x - chartMeta.xOf(state.shockYear)) <= 38) {
-      dragMode = 'shock';
-      return;
-    }
+  const insidePlot = ({ x, width }) => x >= chartMeta.pad.left && x <= width - chartMeta.pad.right;
 
-    const goalY = chartMeta.yOf(state.targetGoal);
-    if (x >= rect.width - chartMeta.pad.right - 10 && Math.abs(y - goalY) <= 16) {
-      dragMode = 'goal';
-      return;
-    }
+  function yearAt(x, maxYear) {
+    const raw = ((x - chartMeta.pad.left) / chartMeta.plotW) * chartMeta.maxYear;
+    return Math.round(Math.max(0, Math.min(maxYear, raw)));
+  }
 
-    if (state.showSamplePaths && x >= chartMeta.pad.left && x <= rect.width - chartMeta.pad.right) {
-      const visibleMax = Math.min(chartMeta.maxYear, state.playYear);
-      const rawYear = ((x - chartMeta.pad.left) / chartMeta.plotW) * chartMeta.maxYear;
-      const year = Math.round(Math.max(0, Math.min(visibleMax, rawYear)));
+  // Which drag handle is under the pointer; `slop` widens the target for fingers.
+  function handleAt({ x, y, width }, slop = 0) {
+    if (state.shockEnabled && y <= 28 + slop && Math.abs(x - chartMeta.xOf(state.shockYear)) <= 38 + slop) return 'shock';
+    if (x >= width - chartMeta.pad.right - 10 && Math.abs(y - chartMeta.yOf(state.targetGoal)) <= 16 + slop) return 'goal';
+    return null;
+  }
 
-      let bestIdx = null;
-      let bestDist = 18;
-      currentSim.samplePaths.forEach((p, i) => {
-        const d = Math.abs(chartMeta.yOf(p[year]) - y);
-        if (d < bestDist) {
-          bestDist = d;
-          bestIdx = i;
-        }
-      });
+  function clearHover() {
+    el('fanTooltip').classList.add('hidden');
+    if (state.hoverYear === null) return;
+    state.hoverYear = null;
+    if (currentSim) redrawFan();
+  }
 
-      state.selectedPathIdx = bestIdx;
-      const fmt = v => window.MCCharts.formatMoney(v, state.currency);
-      if (bestIdx !== null) {
-        const path = currentSim.samplePaths[bestIdx];
-        el('spotlightBar').textContent =
-          `Spotlight Path #${bestIdx + 1} · Start: ${fmt(path[0])} → Year ${year}: ${fmt(path[year])} → Terminal: ${fmt(path[path.length - 1])}`;
-      } else {
-        el('spotlightBar').textContent =
-          'No sample path within 18px of click — click closer to a sample trajectory to spotlight.';
+  function selectPathAt(pos) {
+    const year = yearAt(pos.x, Math.min(chartMeta.maxYear, state.playYear));
+    let bestIdx = null;
+    let bestDist = 18;
+    currentSim.samplePaths.forEach((p, i) => {
+      const d = Math.abs(chartMeta.yOf(p[year]) - pos.y);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
       }
-      chartMeta = window.MCCharts.drawFanChart(fanCanvas, currentSim, state);
+    });
+    state.selectedPathIdx = bestIdx;
+    state.selectedYear = year;
+    if (bestIdx === null) {
+      el('spotlightBar').textContent =
+        'No sample path within 18px of click — click closer to a sample trajectory to spotlight.';
+    }
+    updateSpotlight();
+    redrawFan();
+  }
+
+  // Stops the page scrolling only when a finger lands on a drag handle.
+  fanCanvas.addEventListener('touchstart', e => {
+    if (chartMeta && e.touches.length === 1 && handleAt(pointerPos(e.touches[0]), 10)) e.preventDefault();
+  }, { passive: false });
+
+  fanCanvas.addEventListener('pointerdown', e => {
+    if (!chartMeta || !currentSim || e.button !== 0) return;
+    const pos = pointerPos(e);
+    dragMode = handleAt(pos, e.pointerType === 'touch' ? 10 : 0);
+    if (dragMode) {
+      fanCanvas.setPointerCapture(e.pointerId);
+      if (dragMode === 'goal') state.lockedMaxVal = chartMeta.maxVal;
+      clearHover();
+    } else if (state.showSamplePaths && insidePlot(pos)) {
+      selectPathAt(pos);
     }
   });
 
-  fanCanvas.addEventListener('mousemove', e => {
+  fanCanvas.addEventListener('pointermove', e => {
     if (!chartMeta || !currentSim) return;
-    const rect = fanCanvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const pos = pointerPos(e);
 
     if (dragMode === 'shock') {
-      const yr = Math.round(
-        Math.max(0, Math.min(chartMeta.maxYear, ((x - chartMeta.pad.left) / chartMeta.plotW) * chartMeta.maxYear))
-      );
+      const yr = Math.max(1, yearAt(pos.x, chartMeta.maxYear)); // returns start in year 1
       if (yr !== state.shockYear) {
         state.shockYear = yr;
         runAndRender(false);
@@ -306,60 +397,94 @@
     }
 
     if (dragMode === 'goal') {
-      const rawGoal = yToValue(y, chartMeta);
       const step = state.currency === 'INR' ? 100000 : 10000;
-      state.targetGoal = Math.max(0, Math.round(rawGoal / step) * step);
+      state.targetGoal = Math.max(0, Math.round(yToValue(pos.y, chartMeta) / step) * step);
       el('targetGoal').value = state.targetGoal;
+      recordEntry('targetGoal');
+      currentSim.goalProbability = window.MCEngine.goalProbability(currentSim.terminal, state.targetGoal);
       updateKPIs();
-      chartMeta = window.MCCharts.drawFanChart(fanCanvas, currentSim, state);
+      redrawFan();
       return;
     }
 
-    const overShock = state.shockEnabled && y >= 2 && y <= 28 && Math.abs(x - chartMeta.xOf(state.shockYear)) <= 38;
-    const overGoal = x >= rect.width - chartMeta.pad.right - 10 && Math.abs(y - chartMeta.yOf(state.targetGoal)) <= 16;
-    fanCanvas.style.cursor = overShock ? 'ew-resize' : overGoal ? 'ns-resize' : 'crosshair';
+    const handle = handleAt(pos);
+    fanCanvas.style.cursor = handle === 'shock' ? 'ew-resize' : handle === 'goal' ? 'ns-resize' : 'crosshair';
 
-    if (x >= chartMeta.pad.left && x <= rect.width - chartMeta.pad.right) {
-      const visibleMax = Math.min(chartMeta.maxYear, state.playYear);
-      const yr = Math.round(
-        Math.max(0, Math.min(visibleMax, ((x - chartMeta.pad.left) / chartMeta.plotW) * chartMeta.maxYear))
-      );
-      state.hoverYear = yr;
-      const fmt = v => window.MCCharts.formatMoney(v, state.currency);
-      const tt = el('fanTooltip');
-      tt.textContent =
-        `Year ${yr}\nP90: ${fmt(currentSim.p90[yr])}\nP50: ${fmt(currentSim.p50[yr])}\nP10: ${fmt(currentSim.p10[yr])}\nDepleted: ${currentSim.depletionCurve[yr].toFixed(1)}%`;
-      tt.style.left = `${Math.min(rect.width - 140, x + 14)}px`;
-      tt.style.top = `${Math.max(8, y - 30)}px`;
-      tt.classList.remove('hidden');
-      chartMeta = window.MCCharts.drawFanChart(fanCanvas, currentSim, state);
-    } else {
-      el('fanTooltip').classList.add('hidden');
+    if (!insidePlot(pos)) {
+      clearHover();
+      return;
     }
+    const yr = yearAt(pos.x, Math.min(chartMeta.maxYear, state.playYear));
+    state.hoverYear = yr;
+    const tt = el('fanTooltip');
+    tt.textContent =
+      `Year ${yr}\nP90: ${fmt(currentSim.p90[yr])}\nP50: ${fmt(currentSim.p50[yr])}\nP10: ${fmt(currentSim.p10[yr])}\nDepleted: ${currentSim.depletionCurve[yr].toFixed(1)}%`;
+    tt.style.left = `${Math.min(pos.width - 140, pos.x + 14)}px`;
+    tt.style.top = `${Math.max(8, pos.y - 30)}px`;
+    tt.classList.remove('hidden');
+    redrawFan();
   });
 
-  window.addEventListener('mouseup', () => { dragMode = null; });
-  fanCanvas.addEventListener('mouseleave', () => {
+  function endDrag() {
+    if (!dragMode) return;
     dragMode = null;
-    state.hoverYear = null;
-    el('fanTooltip').classList.add('hidden');
+    state.lockedMaxVal = null;
+    if (currentSim) redrawFan(); // rescale the axis to the new goal
+  }
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(type => fanCanvas.addEventListener(type, endDrag));
+  fanCanvas.addEventListener('pointerleave', clearHover);
+
+  window.SequenceLab.bindDrag(el('seqBarCanvas'), renderSequenceLab);
+  el('seqShuffleBtn').addEventListener('click', () => { window.SequenceLab.randomize(); renderSequenceLab(); });
+  el('seqCrashEarlyBtn').addEventListener('click', () => { window.SequenceLab.crashEarly(); renderSequenceLab(); });
+  el('seqCrashLateBtn').addEventListener('click', () => { window.SequenceLab.crashLate(); renderSequenceLab(); });
+
+  MONEY_FIELDS.forEach(id => el(id).addEventListener('change', () => {
+    runAndRender(true);
+    recordEntry(id);
+  }));
+  [...YEAR_FIELDS, 'expReturn', 'volatility', 'inflation', 'numPaths', 'realTermsToggle', 'logScaleToggle', 'showSamplePaths']
+    .forEach(id => el(id).addEventListener('change', () => runAndRender(true)));
+  ['expReturn', 'volatility', 'inflation', 'numPaths'].forEach(id => el(id).addEventListener('input', updateSliderLabels));
+  el('fatTailToggle').addEventListener('change', () => {
+    fatTailBeforeCrisis = null; // an explicit choice outlives the crisis preset
+    runAndRender(true);
+  });
+  el('currencySelect').addEventListener('change', () => {
+    convertFields();
+    runAndRender(true);
+    updateFxNote();
   });
 
-  window.SequenceLab.bindDrag(el('seqBarCanvas'), renderAllCharts);
-  el('seqShuffleBtn').addEventListener('click', () => { window.SequenceLab.randomize(); renderAllCharts(); });
-  el('seqCrashEarlyBtn').addEventListener('click', () => { window.SequenceLab.crashEarly(); renderAllCharts(); });
-  el('seqCrashLateBtn').addEventListener('click', () => { window.SequenceLab.crashLate(); renderAllCharts(); });
-
-  ['currencySelect', 'initialCapital', 'targetGoal', 'monthlyContrib', 'annualWithdrawal',
-   'accumYears', 'withdrawYears', 'expReturn', 'volatility', 'inflation', 'numPaths',
-   'fatTailToggle', 'realTermsToggle', 'logScaleToggle', 'showSamplePaths'
-  ].forEach(id => el(id).addEventListener('change', () => runAndRender(true)));
-
-  el('runSimBtn').addEventListener('click', () => runAndRender(true));
+  el('runSimBtn').addEventListener('click', () => {
+    state.seed = window.MCEngine.randomSeed();
+    runAndRender(true);
+  });
   window.addEventListener('resize', renderAllCharts);
 
+  async function loadLiveRates() {
+    let storage = null;
+    try { storage = window.localStorage; } catch { /* storage blocked: rates just are not saved */ }
+    await window.MCCurrency.loadRates({ fetchFn: (...args) => fetch(...args), storage });
+    ratesLoading = false;
+    updateFxNote();
+    // If the currency was changed before the rates arrived, convert again with the new ones.
+    if (MONEY_FIELDS.some(id => entries[id].currency !== state.currency)) {
+      convertFields();
+      runAndRender(false);
+    } else {
+      updateKPIs();
+    }
+  }
+
   try {
+    MONEY_FIELDS.forEach(id => { baseSteps[id] = Number(el(id).step); });
+    syncMix();
     runAndRender(true);
+    MONEY_FIELDS.forEach(recordEntry);
+    convertFields(); // browsers may restore a previously selected currency on reload
+    updateFxNote();
+    loadLiveRates().catch(err => console.error('Exchange-rate update failed:', err));
   } catch (err) {
     console.error('Simulator startup error:', err);
     el('spotlightBar').textContent = `Startup error: ${err.message} (check DevTools Console).`;

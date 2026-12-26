@@ -46,6 +46,7 @@
               <option value="EUR">EUR (€)</option>
               <option value="GBP">GBP (£)</option>
             </select>
+            <p class="hint" id="fxNote" aria-live="polite"></p>
           </div>
 
           <div class="field-grid">
@@ -76,12 +77,12 @@
           </div>
 
           <div class="slider-row">
-            <div class="slider-label"><span>Expected Return (Annual)</span><strong id="expReturnVal">8.5%</strong></div>
-            <input type="range" id="expReturn" min="0" max="18" step="0.1" value="8.5" />
+            <div class="slider-label"><span>Expected Return (Annual)</span><strong id="expReturnVal">8.3%</strong></div>
+            <input type="range" id="expReturn" min="0" max="18" step="0.1" value="8.3" />
           </div>
           <div class="slider-row">
-            <div class="slider-label"><span>Volatility (Std Dev)</span><strong id="volatilityVal">16.0%</strong></div>
-            <input type="range" id="volatility" min="1" max="45" step="0.5" value="16.0" />
+            <div class="slider-label"><span>Volatility (Std Dev)</span><strong id="volatilityVal">14.6%</strong></div>
+            <input type="range" id="volatility" min="1" max="45" step="0.1" value="14.6" />
           </div>
           <div class="slider-row">
             <div class="slider-label"><span>Inflation Rate</span><strong id="inflationVal">3.0%</strong></div>
@@ -212,7 +213,7 @@
           <div class="panel-head">
             <div>
               <h2>SEQUENCE-OF-RETURNS RISK LAB</h2>
-              <p class="hint">Drag any annual return bar up/down to sculpt your own market sequence. Compare <strong>Forward</strong> vs. <strong>Reversed</strong> order under withdrawals.</p>
+              <p class="hint">Drag any annual return bar up/down to sculpt your own market sequence. Compare <strong>Forward</strong> vs. <strong>Reversed</strong> order under withdrawals, starting from the simulator's median balance at the end of accumulation.</p>
             </div>
             <div class="playback-bar">
               <button class="mini-btn" id="seqShuffleBtn">↻ Randomize</button>
@@ -262,6 +263,7 @@
   </div>
 
   <script src="js/engine.js"></script>
+  <script src="js/currency.js"></script>
   <script src="js/charts.js"></script>
   <script src="js/sequence-lab.js"></script>
   <script src="js/app.js"></script>
