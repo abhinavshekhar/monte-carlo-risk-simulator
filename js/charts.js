@@ -4,13 +4,17 @@ window.MCCharts = (() => {
 
   function setupCanvas(canvas) {
     const dpr = window.devicePixelRatio || 1;
-    const rect = canvas.getBoundingClientRect();
-    const w = Math.max(300, Math.floor(rect.width));
-    const h = Math.max(160, Math.floor(canvas.getAttribute('height')));
-    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
-      canvas.width = w * dpr;
-      canvas.height = h * dpr;
+    // Assigning canvas.height rewrites the height attribute, so keep the original value separately.
+    if (!canvas.dataset.baseHeight) canvas.dataset.baseHeight = canvas.getAttribute('height');
+    const w = Math.max(200, Math.floor(canvas.getBoundingClientRect().width));
+    const h = Number(canvas.dataset.baseHeight);
+    const pixelW = Math.round(w * dpr);
+    const pixelH = Math.round(h * dpr);
+    if (canvas.width !== pixelW || canvas.height !== pixelH) {
+      canvas.width = pixelW;
+      canvas.height = pixelH;
     }
+    canvas.style.height = `${h}px`;
     const ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     return { ctx, w, h };
@@ -31,16 +35,16 @@ window.MCCharts = (() => {
   }
 
   function formatMoney(v, currency) {
-    const sym = CURRENCY_SYMBOLS[currency] || '$';
     const abs = Math.abs(v);
+    const prefix = `${v < 0 && Math.round(abs) > 0 ? '-' : ''}${CURRENCY_SYMBOLS[currency] || '$'}`;
     if (currency === 'INR') {
-      if (abs >= 1e7) return `${sym}${(v / 1e7).toFixed(2)}Cr`;
-      if (abs >= 1e5) return `${sym}${(v / 1e5).toFixed(1)}L`;
+      if (abs >= 1e7) return `${prefix}${(abs / 1e7).toFixed(2)}Cr`;
+      if (abs >= 1e5) return `${prefix}${(abs / 1e5).toFixed(1)}L`;
     } else {
-      if (abs >= 1e6) return `${sym}${(v / 1e6).toFixed(2)}M`;
-      if (abs >= 1e3) return `${sym}${(v / 1e3).toFixed(0)}K`;
+      if (abs >= 1e6) return `${prefix}${(abs / 1e6).toFixed(2)}M`;
+      if (abs >= 1e3) return `${prefix}${(abs / 1e3).toFixed(0)}K`;
     }
-    return `${sym}${Math.round(v).toLocaleString()}`;
+    return `${prefix}${Math.round(abs).toLocaleString()}`;
   }
 
   function drawFanChart(canvas, sim, state) {
@@ -60,14 +64,16 @@ window.MCCharts = (() => {
         path.forEach(val => { if (val > maxVal) maxVal = val; });
       });
     }
-    maxVal = Math.max(10000, maxVal * 1.05);
+    const minVal = state.currency === 'INR' ? 100000 : 1000; // bottom of the log scale
+    maxVal = Math.max(minVal * 10, maxVal * 1.05);
+    if (state.lockedMaxVal) maxVal = state.lockedMaxVal; // hold the axis still during a goal drag
 
     const xOf = y => pad.left + (y / maxYear) * plotW;
     const yOf = val => {
       if (state.logScale) {
-        const minL = Math.log10(1000);
-        const maxL = Math.log10(Math.max(10000, maxVal));
-        const lv = Math.log10(Math.max(1000, val));
+        const minL = Math.log10(minVal);
+        const maxL = Math.log10(maxVal);
+        const lv = Math.log10(Math.max(minVal, val));
         return pad.top + plotH - ((lv - minL) / (maxL - minL)) * plotH;
       }
       return pad.top + plotH - (Math.max(0, val) / maxVal) * plotH;
@@ -79,7 +85,7 @@ window.MCCharts = (() => {
     ctx.fillStyle = c.muted;
     for (let i = 0; i <= 5; i++) {
       const val = state.logScale
-        ? Math.pow(10, 3 + ((Math.log10(maxVal) - 3) * i) / 5)
+        ? minVal * Math.pow(maxVal / minVal, i / 5)
         : (maxVal * i) / 5;
       const py = yOf(val);
       ctx.beginPath();
@@ -101,7 +107,7 @@ window.MCCharts = (() => {
       ctx.fillText(`Y${y}`, px, h - pad.bottom + 16);
     }
 
-    function fillBand(upper, lower, fillStyle) {
+    function fillBand(upper, lower, alpha) {
       ctx.beginPath();
       for (let y = 0; y <= visibleYear; y++) {
         if (y === 0) ctx.moveTo(xOf(y), yOf(upper[y]));
@@ -111,12 +117,15 @@ window.MCCharts = (() => {
         ctx.lineTo(xOf(y), yOf(lower[y]));
       }
       ctx.closePath();
-      ctx.fillStyle = fillStyle;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = c.blue;
       ctx.fill();
+      ctx.restore();
     }
 
-    fillBand(sim.p90, sim.p10, 'rgba(29, 78, 216, 0.12)');
-    fillBand(sim.p75, sim.p25, 'rgba(29, 78, 216, 0.20)');
+    fillBand(sim.p90, sim.p10, 0.12);
+    fillBand(sim.p75, sim.p25, 0.20);
 
     if (state.showSamplePaths) {
       sim.samplePaths.forEach((path, idx) => {
@@ -126,9 +135,11 @@ window.MCCharts = (() => {
           if (y === 0) ctx.moveTo(xOf(y), yOf(path[y]));
           else ctx.lineTo(xOf(y), yOf(path[y]));
         }
-        ctx.strokeStyle = isSelected ? c.accent : 'rgba(120,120,120,0.22)';
+        ctx.globalAlpha = isSelected ? 1 : 0.25;
+        ctx.strokeStyle = isSelected ? c.accent : c.muted;
         ctx.lineWidth = isSelected ? 2.5 : 1;
         ctx.stroke();
+        ctx.globalAlpha = 1;
       });
     }
 
@@ -154,7 +165,7 @@ window.MCCharts = (() => {
 
     ctx.fillStyle = c.blue;
     ctx.fillRect(w - pad.right, gy - 9, 60, 18);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = c.paper;
     ctx.textAlign = 'center';
     ctx.fillText('GOAL ↕', w - pad.right + 30, gy + 3);
 
@@ -175,7 +186,7 @@ window.MCCharts = (() => {
       const badgeX = Math.max(pad.left, Math.min(w - pad.right - badgeW, sx - badgeW / 2));
       ctx.fillStyle = c.accent;
       ctx.fillRect(badgeX, 4, badgeW, 19);
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = c.paper;
       ctx.textAlign = 'center';
       ctx.fillText(`⚡ Y${clampedShockYear} ⇄`, badgeX + badgeW / 2, 17);
     }
@@ -194,65 +205,99 @@ window.MCCharts = (() => {
       ctx.stroke();
     }
 
-    return { pad, plotW, plotH, maxYear, maxVal, xOf, yOf };
+    return { pad, plotW, plotH, maxYear, minVal, maxVal, xOf, yOf };
   }
 
   function drawHistogram(canvas, sim, currency) {
     const { ctx, w, h } = setupCanvas(canvas);
     const c = getColors();
-    const pad = { top: 20, right: 16, bottom: 32, left: 48 };
+    const pad = { top: 26, right: 24, bottom: 32, left: 48 };
     const plotW = w - pad.left - pad.right;
     const plotH = h - pad.top - pad.bottom;
+    const bottom = pad.top + plotH;
     ctx.clearRect(0, 0, w, h);
+    ctx.font = '10px "JetBrains Mono", monospace';
 
-    const data = sim.terminal;
-    const maxV = Math.max(sim.p90[sim.totalYears], 1000) * 1.25;
+    // Depleted paths get their own bar, separated from the positive balances.
+    const depletedW = 34;
+    const binsX = pad.left + depletedW + 10;
+    const binsW = plotW - depletedW - 10;
+
+    const maxV = Math.max(sim.p90Terminal, 1000) * 1.25;
     const bins = 28;
     const counts = new Array(bins).fill(0);
     let depleted = 0;
-
-    data.forEach(v => {
+    sim.terminal.forEach(v => {
       if (v <= 0) { depleted++; return; }
-      const idx = Math.min(bins - 1, Math.floor((v / maxV) * bins));
-      counts[idx]++;
+      counts[Math.min(bins - 1, Math.floor((v / maxV) * bins))]++;
     });
 
-    const maxCount = Math.max(depleted, ...counts, 1);
-    const barW = plotW / bins;
+    // Scale to the positive balances; a much taller depleted bar is cut off and labelled instead.
+    const tallestBin = Math.max(...counts);
+    const maxCount = Math.max(1, tallestBin > 0 ? Math.min(Math.max(depleted, tallestBin), tallestBin * 1.5) : depleted);
+    const barW = binsW / bins;
 
+    ctx.fillStyle = c.blue;
     counts.forEach((cnt, i) => {
       const bh = (cnt / maxCount) * plotH;
-      ctx.fillStyle = i === 0 && depleted > 0 ? c.accent : c.blue;
-      ctx.fillRect(pad.left + i * barW + 1, pad.top + plotH - bh, barW - 2, bh);
+      ctx.fillRect(binsX + i * barW + 1, bottom - bh, Math.max(1, barW - 2), bh);
     });
 
     if (depleted > 0) {
-      const bh = (depleted / maxCount) * plotH;
+      const bh = Math.min(1, depleted / maxCount) * plotH;
       ctx.fillStyle = c.accent;
-      ctx.fillRect(pad.left, pad.top + plotH - bh, Math.max(6, barW - 2), bh);
+      ctx.fillRect(pad.left, bottom - bh, depletedW, bh);
+      if (depleted > maxCount) {
+        // Break mark: this bar is taller than the axis.
+        ctx.strokeStyle = c.bg;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(pad.left - 2, pad.top + 34);
+        ctx.lineTo(pad.left + depletedW + 2, pad.top + 26);
+        ctx.stroke();
+      }
+      const label = `${((depleted / sim.terminal.length) * 100).toFixed(0)}%`;
+      const inside = bh > 18;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = inside ? c.paper : c.accent;
+      ctx.fillText(label, pad.left + depletedW / 2, inside ? bottom - bh + 14 : bottom - bh - 4);
     }
 
-    const mx = pad.left + Math.min(1, sim.medianWealth / maxV) * plotW;
-    ctx.strokeStyle = c.ink;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(mx, pad.top);
-    ctx.lineTo(mx, h - pad.bottom);
-    ctx.stroke();
+    // P10 / P50 / P90 markers. Labels that would collide are joined, e.g. "P10/P50".
+    const markers = [['P10', sim.p10Terminal], ['P50', sim.medianWealth], ['P90', sim.p90Terminal]].map(
+      ([name, v]) => ({ name, x: v <= 0 ? pad.left + depletedW / 2 : binsX + Math.min(1, v / maxV) * binsW })
+    );
+    const groups = [];
+    markers.forEach(m => {
+      ctx.strokeStyle = c.ink;
+      ctx.lineWidth = m.name === 'P50' ? 2 : 1;
+      ctx.setLineDash(m.name === 'P50' ? [] : [4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(m.x, pad.top - 6);
+      ctx.lineTo(m.x, m.x < binsX ? pad.top : bottom);
+      ctx.stroke();
+      const last = groups[groups.length - 1];
+      if (last && m.x - last[last.length - 1].x < 34) last.push(m);
+      else groups.push([m]);
+    });
+    ctx.setLineDash([]);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = c.ink;
+    groups.forEach(g => {
+      ctx.fillText(g.map(m => m.name).join('/'), (g[0].x + g[g.length - 1].x) / 2, pad.top - 10);
+    });
 
     ctx.strokeStyle = c.ink;
     ctx.lineWidth = 1;
     ctx.strokeRect(pad.left, pad.top, plotW, plotH);
 
-    const sym = CURRENCY_SYMBOLS[currency] || '$';
-    ctx.font = '10px "JetBrains Mono", monospace';
     ctx.fillStyle = c.muted;
-    ctx.textAlign = 'center';
-    ctx.fillText(`${sym}0`, pad.left, h - 12);
-    ctx.fillText(formatMoney(maxV * 0.5, currency), pad.left + plotW * 0.5, h - 12);
-    ctx.fillText(formatMoney(maxV, currency), pad.left + plotW, h - 12);
+    ctx.fillText('Depl.', pad.left + depletedW / 2 - 4, h - 12);
+    ctx.fillText(formatMoney(0, currency), binsX + 4, h - 12);
+    ctx.fillText(formatMoney(maxV * 0.5, currency), binsX + binsW * 0.5, h - 12);
+    ctx.fillText(`${formatMoney(maxV, currency)}+`, binsX + binsW - 8, h - 12); // last bar holds everything above
     ctx.textAlign = 'right';
-    ctx.fillText(String(maxCount), pad.left - 6, pad.top + 8);
+    ctx.fillText(String(Math.round(maxCount)), pad.left - 6, pad.top + 8);
   }
 
   function drawDepletion(canvas, sim) {
@@ -273,8 +318,11 @@ window.MCCharts = (() => {
     curve.forEach((v, i) => ctx.lineTo(xOf(i), yOf(v)));
     ctx.lineTo(xOf(curve.length - 1), pad.top + plotH);
     ctx.closePath();
-    ctx.fillStyle = 'rgba(185, 43, 39, 0.18)';
+    ctx.save();
+    ctx.globalAlpha = 0.18;
+    ctx.fillStyle = c.accent;
     ctx.fill();
+    ctx.restore();
 
     ctx.beginPath();
     curve.forEach((v, i) => (i === 0 ? ctx.moveTo(xOf(i), yOf(v)) : ctx.lineTo(xOf(i), yOf(v))));
@@ -296,5 +344,5 @@ window.MCCharts = (() => {
     ctx.fillText(`Y${curve.length - 1}`, w - pad.right, h - 12);
   }
 
-  return { formatMoney, drawFanChart, drawHistogram, drawDepletion };
+  return { setupCanvas, getColors, formatMoney, drawFanChart, drawHistogram, drawDepletion };
 })();
